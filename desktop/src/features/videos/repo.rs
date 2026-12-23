@@ -25,7 +25,8 @@ impl Database {
         let offset = page_number.saturating_sub(1) * page_size;
         let sql = format!(
             "SELECT pi.Id, v.VideoId, v.Title, c.ChannelId, COALESCE(c.Title, ''),
-                    v.ViewCount, v.PublishedAt, v.Thumbnails, v.Duration, COALESCE(pi.AddedAt, ''), COALESCE(pi.IndexVideo, 0)
+                    v.ViewCount, v.PublishedAt, v.Thumbnails, v.Duration, COALESCE(pi.AddedAt, ''), COALESCE(pi.IndexVideo, 0),
+                    COALESCE(v.IsUnavailable, 0)
              FROM PlaylistItems pi
              INNER JOIN Videos v ON pi.VideoId = v.VideoId
              LEFT JOIN Channels c ON v.ChannelId = c.ChannelId
@@ -51,6 +52,7 @@ impl Database {
                     duration: row.get(8)?,
                     added_at: row.get(9)?,
                     index_video: row.get(10)?,
+                    is_unavailable: row.get::<_, i32>(11)? != 0,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -89,7 +91,8 @@ impl Database {
         let mut stmt = conn
             .prepare(
                 "SELECT pi.Id, v.VideoId, v.Title, c.ChannelId, COALESCE(c.Title, ''),
-                        v.ViewCount, v.PublishedAt, v.Thumbnails, v.Duration, COALESCE(pi.AddedAt, ''), COALESCE(pi.IndexVideo, 0)
+                        v.ViewCount, v.PublishedAt, v.Thumbnails, v.Duration, COALESCE(pi.AddedAt, ''), COALESCE(pi.IndexVideo, 0),
+                        COALESCE(v.IsUnavailable, 0)
                  FROM PlaylistItems pi
                  INNER JOIN Videos v ON pi.VideoId = v.VideoId
                  LEFT JOIN Channels c ON v.ChannelId = c.ChannelId
@@ -115,6 +118,7 @@ impl Database {
                         duration: row.get(8)?,
                         added_at: row.get(9)?,
                         index_video: row.get(10)?,
+                        is_unavailable: row.get::<_, i32>(11)? != 0,
                     })
                 },
             )
@@ -134,11 +138,12 @@ impl Database {
         let mut stmt = conn
             .prepare(
                 "SELECT pi.Id, v.VideoId, v.Title, c.ChannelId, c.Title,
-                        v.ViewCount, v.PublishedAt, v.Thumbnails, v.Duration, COALESCE(pi.AddedAt, ''), COALESCE(pi.IndexVideo, 0)
+                        v.ViewCount, v.PublishedAt, v.Thumbnails, v.Duration, COALESCE(pi.AddedAt, ''), COALESCE(pi.IndexVideo, 0),
+                        COALESCE(v.IsUnavailable, 0)
                  FROM PlaylistItems pi
                  INNER JOIN Videos v ON pi.VideoId = v.VideoId
                  LEFT JOIN Channels c ON v.ChannelId = c.ChannelId
-                 WHERE pi.PlaylistId = ?1 AND (v.Title IS NULL OR v.Duration IS NULL)
+                 WHERE pi.PlaylistId = ?1 AND (COALESCE(v.IsUnavailable, 0) = 1 OR v.Title IS NULL OR v.Duration IS NULL)
                  ORDER BY pi.AddedAt DESC",
             )
             .map_err(|e| e.to_string())?;
@@ -157,6 +162,7 @@ impl Database {
                     duration: row.get(8)?,
                     added_at: row.get(9)?,
                     index_video: row.get(10)?,
+                    is_unavailable: row.get::<_, i32>(11)? != 0,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -166,6 +172,45 @@ impl Database {
             videos.push(r.map_err(|e| e.to_string())?);
         }
         Ok(videos)
+    }
+
+    /// Lấy toàn bộ VideoId hiện có trong một playlist để quét lại trạng thái tồn tại
+    pub fn get_playlist_video_ids(&self, playlist_id: &str) -> Result<Vec<String>, String> {
+        let conn = self.connect()?;
+        let mut stmt = conn
+            .prepare("SELECT DISTINCT VideoId FROM PlaylistItems WHERE PlaylistId = ?1")
+            .map_err(|e| e.to_string())?;
+
+        let rows = stmt
+            .query_map(params![playlist_id], |row| row.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+
+        let mut ids = Vec::new();
+        for r in rows {
+            ids.push(r.map_err(|e| e.to_string())?);
+        }
+        Ok(ids)
+    }
+
+    /// Cập nhật trạng thái và metadata video sau khi quét lại (giữ nguyên tên/metadata cũ nếu video bị xóa/ẩn)
+    pub fn update_videos_availability(
+        &self,
+        channels: &[Channel],
+        videos: &[Video],
+    ) -> Result<(), String> {
+        let mut conn = self.connect()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+
+        for ch in channels {
+            Self::upsert_channel_tx(&tx, ch)?;
+        }
+
+        for v in videos {
+            Self::upsert_video_tx(&tx, v)?;
+        }
+
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     /// Xóa video khỏi PlaylistItems và Videos (thay thế DeleteModel.deleteByVideoId)

@@ -45,7 +45,7 @@ data class VideoEntity(
     @ColumnInfo(name = "video_id")
     val videoId: String,
     @ColumnInfo(name = "title")
-    val title: String?, // Null nếu video bị ẩn / xóa trên YouTube
+    val title: String?, // Null nếu video bị ẩn / xóa ngay từ lần scan đầu
     @ColumnInfo(name = "published_at")
     val publishedAt: String?,
     @ColumnInfo(name = "thumbnails")
@@ -57,7 +57,9 @@ data class VideoEntity(
     @ColumnInfo(name = "duration_seconds")
     val durationSeconds: Long = 0L,
     @ColumnInfo(name = "channel_id")
-    val channelId: String?
+    val channelId: String?,
+    @ColumnInfo(name = "is_unavailable", defaultValue = "0")
+    val isUnavailable: Boolean = false
 )
 
 @Entity(
@@ -110,8 +112,9 @@ data class VideoItemUiModel(
     @ColumnInfo(name = "duration") val duration: String?,
     @ColumnInfo(name = "duration_seconds") val durationSeconds: Long,
     @ColumnInfo(name = "added_at") val addedAt: String,
-    @ColumnInfo(name = "index_video") val indexVideo: Int
+    @ColumnInfo(name = "index_video") val indexVideo: Int,
+    @ColumnInfo(name = "is_unavailable") val isUnavailable: Boolean = false
 ) {
     val isHiddenOrDeleted: Boolean
-        get() = duration == null || videoTitle == null
+        get() = isUnavailable || duration == null || videoTitle == null
 }

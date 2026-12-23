@@ -245,6 +245,16 @@ class PlaylistRepository(
                 dao.insertPlaylistItems(itemEntities)
             }
 
+            // Quét lại trạng thái toàn bộ video hiện có trong playlist để phát hiện video bị xóa/ẩn
+            // nhưng vẫn giữ nguyên tên và metadata cũ trong DB
+            val allPlaylistVideoIds = dao.getAllVideoIdsInPlaylist(playlistId).distinct()
+            val unavailableCount = if (allPlaylistVideoIds.isNotEmpty()) {
+                onProgress("Đang kiểm tra trạng thái ${allPlaylistVideoIds.size} video...")
+                fetchAndSaveVideosBatch(allPlaylistVideoIds, key)
+            } else {
+                0
+            }
+
             val totalNow = dao.countVideosInPlaylist(playlistId)
             dao.updatePlaylistMeta(
                 playlistId = playlistId,
@@ -253,9 +263,15 @@ class PlaylistRepository(
                 itemCount = totalNow
             )
 
+            val summaryMsg = if (unavailableCount > 0) {
+                "Đã cập nhật +${newRawItems.size} video mới, phát hiện $unavailableCount video bị xóa/ẩn (vẫn giữ tên cũ nếu có)"
+            } else {
+                "Đã cập nhật thêm ${newRawItems.size} video mới vào danh sách phát"
+            }
+
             ActionResult(
                 success = true,
-                message = "Đã cập nhật thêm ${newRawItems.size} video mới vào danh sách phát"
+                message = summaryMsg
             )
         } catch (e: Exception) {
             ActionResult(
@@ -393,8 +409,9 @@ class PlaylistRepository(
         }
     }
 
-    private suspend fun fetchAndSaveVideosBatch(videoIds: List<String>, apiKey: String) {
-        if (videoIds.isEmpty()) return
+    private suspend fun fetchAndSaveVideosBatch(videoIds: List<String>, apiKey: String): Int {
+        if (videoIds.isEmpty()) return 0
+        var unavailableCount = 0
         for (chunk in videoIds.chunked(50)) {
             val response = apiService.getVideos(
                 idsCommaSeparated = chunk.joinToString(","),
@@ -403,7 +420,7 @@ class PlaylistRepository(
             val foundMap = response.items.associateBy { it.id }
 
             // Nếu video không trả về trong kết quả API -> video đã bị xóa hoặc ẩn trên YouTube
-            // Lưu với title = null, duration = null giống hệt logic youtubeService.js ở bản Web
+            // Đánh dấu isUnavailable = true và giữ lại tên/metadata cũ qua upsertVideosPreservingOldData
             val entities = chunk.map { id ->
                 val dto = foundMap[id]
                 if (dto != null) {
@@ -416,9 +433,11 @@ class PlaylistRepository(
                         viewCount = dto.statistics?.viewCount?.toLongOrNull() ?: 0L,
                         duration = durationIso,
                         durationSeconds = FormatUtils.parseIsoDurationSeconds(durationIso),
-                        channelId = dto.snippet?.channelId
+                        channelId = dto.snippet?.channelId,
+                        isUnavailable = false
                     )
                 } else {
+                    unavailableCount++
                     VideoEntity(
                         videoId = id,
                         title = null,
@@ -427,12 +446,14 @@ class PlaylistRepository(
                         viewCount = null,
                         duration = null,
                         durationSeconds = 0L,
-                        channelId = null
+                        channelId = null,
+                        isUnavailable = true
                     )
                 }
             }
-            dao.insertVideos(entities)
+            dao.upsertVideosPreservingOldData(entities)
         }
+        return unavailableCount
     }
 
     private data class RawPlaylistItem(

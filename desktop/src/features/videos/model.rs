@@ -9,6 +9,7 @@ pub struct Video {
     pub view_count: Option<i64>,
     pub duration: Option<String>,
     pub channel_id: Option<String>,
+    pub is_unavailable: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,11 +34,12 @@ pub struct VideoItemView {
     pub duration: Option<String>,
     pub added_at: String,
     pub index_video: i32,
+    pub is_unavailable: bool,
 }
 
 impl VideoItemView {
     pub fn is_hidden_or_deleted(&self) -> bool {
-        self.video_title.is_none() || self.duration.is_none()
+        self.is_unavailable || self.video_title.is_none() || self.duration.is_none()
     }
 }
 

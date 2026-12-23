@@ -90,6 +90,7 @@ pub async fn get_videos_batch(
                         .and_then(|val| val.parse::<i64>().ok()),
                     duration: content.and_then(|c| c.duration),
                     channel_id: snippet.and_then(|s| s.channel_id),
+                    is_unavailable: false,
                 },
             );
         }
@@ -113,6 +114,7 @@ pub async fn get_videos_batch(
                 view_count: None,
                 duration: None,
                 channel_id: None,
+                is_unavailable: true,
             });
         }
     }

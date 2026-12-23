@@ -2,7 +2,7 @@ use crate::core::db::Database;
 use crate::core::thumbnails::{ThumbnailCache, download_thumbnail_bytes};
 use crate::core::utils::{extract_playlist_id, extract_video_id};
 use crate::features::playlists::PlaylistsState;
-use crate::features::playlists::api::fetch_playlist_bundle;
+use crate::features::playlists::api::{fetch_playlist_bundle, rescan_videos_status};
 use crate::features::settings::{SettingsState, ViewLayout};
 use crate::features::videos::VideosState;
 use crate::features::videos::api::fetch_single_video;
@@ -98,7 +98,7 @@ pub enum Message {
     ConfirmDeletePlaylist,
 
     // Kết quả trả về từ Async Task
-    PlaylistFetchedResult(Result<(String, usize), String>),
+    PlaylistFetchedResult(Result<(String, usize, usize), String>),
     VideoReplacedResult(Result<String, String>),
     ThumbnailLoaded(String, Option<Vec<u8>>),
 }
@@ -368,6 +368,11 @@ impl App {
                             .title
                             .clone()
                             .unwrap_or_else(|| playlist_id.clone());
+                        let unavailable_count = bundle
+                            .videos
+                            .iter()
+                            .filter(|v| v.is_unavailable)
+                            .count();
                         db.save_playlist_bundle(
                             &bundle.playlist,
                             bundle.playlist_channel.as_ref(),
@@ -376,7 +381,7 @@ impl App {
                             &bundle.items,
                             false,
                         )?;
-                        Ok((title, count))
+                        Ok((title, count, unavailable_count))
                     },
                     Message::PlaylistFetchedResult,
                 );
@@ -417,7 +422,18 @@ impl App {
                             &bundle.items,
                             true,
                         )?;
-                        Ok((title, count))
+
+                        // Quét lại trạng thái toàn bộ video trong playlist để phát hiện video bị xóa/ẩn mà vẫn giữ tên cũ
+                        let existing_ids = db.get_playlist_video_ids(&playlist_id)?;
+                        let (rescan_channels, rescan_videos) =
+                            rescan_videos_status(&api_key, &existing_ids).await?;
+                        let unavailable_count = rescan_videos
+                            .iter()
+                            .filter(|v| v.is_unavailable)
+                            .count();
+                        db.update_videos_availability(&rescan_channels, &rescan_videos)?;
+
+                        Ok((title, count, unavailable_count))
                     },
                     Message::PlaylistFetchedResult,
                 );
@@ -426,13 +442,17 @@ impl App {
                 self.is_busy = false;
                 self.modal = ActiveModal::None;
                 match res {
-                    Ok((title, count)) => {
+                    Ok((title, count, unavailable_count)) => {
                         let t1 = self.reload_playlists();
                         let t2 = self.reload_videos();
-                        self.status_banner = Some((
-                            format!("Đã đồng bộ thành công '{title}' ({count} video mới)."),
-                            false,
-                        ));
+                        let msg = if unavailable_count > 0 {
+                            format!(
+                                "Đã đồng bộ '{title}': +{count} video mới, phát hiện {unavailable_count} video bị xóa/ẩn (vẫn giữ tên cũ nếu có)."
+                            )
+                        } else {
+                            format!("Đã đồng bộ thành công '{title}' (+{count} video mới).")
+                        };
+                        self.status_banner = Some((msg, false));
                         return Task::batch([t1, t2]);
                     }
                     Err(err) => {

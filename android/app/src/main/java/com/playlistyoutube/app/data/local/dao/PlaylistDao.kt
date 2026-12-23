@@ -82,6 +82,43 @@ interface PlaylistDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertVideo(video: VideoEntity)
 
+    @Query("SELECT * FROM videos WHERE video_id IN (:videoIds)")
+    suspend fun getVideosByIds(videoIds: List<String>): List<VideoEntity>
+
+    /**
+     * Lưu hoặc cập nhật danh sách video nhưng vẫn bảo toàn tên và metadata cũ
+     * nếu video bị xóa/ẩn trên YouTube (title == null hoặc isUnavailable == true).
+     */
+    @Transaction
+    suspend fun upsertVideosPreservingOldData(videos: List<VideoEntity>) {
+        if (videos.isEmpty()) return
+        val existingMap = HashMap<String, VideoEntity>()
+        for (chunk in videos.map { it.videoId }.distinct().chunked(500)) {
+            for (existing in getVideosByIds(chunk)) {
+                existingMap[existing.videoId] = existing
+            }
+        }
+        val merged = videos.map { incoming ->
+            val old = existingMap[incoming.videoId]
+            if (old == null) {
+                incoming
+            } else {
+                VideoEntity(
+                    videoId = incoming.videoId,
+                    title = incoming.title ?: old.title,
+                    publishedAt = incoming.publishedAt ?: old.publishedAt,
+                    thumbnails = incoming.thumbnails ?: old.thumbnails,
+                    viewCount = incoming.viewCount ?: old.viewCount,
+                    duration = incoming.duration ?: old.duration,
+                    durationSeconds = if (incoming.duration != null) incoming.durationSeconds else old.durationSeconds,
+                    channelId = incoming.channelId ?: old.channelId,
+                    isUnavailable = incoming.isUnavailable
+                )
+            }
+        }
+        insertVideos(merged)
+    }
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPlaylistItems(items: List<PlaylistItemEntity>)
 
@@ -117,7 +154,8 @@ interface PlaylistDao {
             v.duration AS duration,
             COALESCE(v.duration_seconds, 0) AS duration_seconds,
             pi.added_at AS added_at,
-            pi.index_video AS index_video
+            pi.index_video AS index_video,
+            COALESCE(v.is_unavailable, 0) AS is_unavailable
         FROM playlist_items pi
         LEFT JOIN videos v ON pi.video_id = v.video_id
         LEFT JOIN channels c ON v.channel_id = c.channel_id
@@ -160,7 +198,8 @@ interface PlaylistDao {
             v.duration AS duration,
             COALESCE(v.duration_seconds, 0) AS duration_seconds,
             pi.added_at AS added_at,
-            pi.index_video AS index_video
+            pi.index_video AS index_video,
+            COALESCE(v.is_unavailable, 0) AS is_unavailable
         FROM playlist_items pi
         LEFT JOIN videos v ON pi.video_id = v.video_id
         LEFT JOIN channels c ON v.channel_id = c.channel_id
@@ -175,7 +214,7 @@ interface PlaylistDao {
     ): List<VideoItemUiModel>
 
     /**
-     * Lấy danh sách các video bị ẩn / đã bị xóa trên YouTube (title IS NULL hoặc duration IS NULL)
+     * Lấy danh sách các video bị ẩn / đã bị xóa trên YouTube (is_unavailable = 1 hoặc title/duration IS NULL)
      */
     @Query(
         """
@@ -191,12 +230,13 @@ interface PlaylistDao {
             v.duration AS duration,
             COALESCE(v.duration_seconds, 0) AS duration_seconds,
             pi.added_at AS added_at,
-            pi.index_video AS index_video
+            pi.index_video AS index_video,
+            COALESCE(v.is_unavailable, 0) AS is_unavailable
         FROM playlist_items pi
         LEFT JOIN videos v ON pi.video_id = v.video_id
         LEFT JOIN channels c ON v.channel_id = c.channel_id
         WHERE pi.playlist_id = :playlistId
-          AND (v.title IS NULL OR v.duration IS NULL)
+          AND (COALESCE(v.is_unavailable, 0) = 1 OR v.title IS NULL OR v.duration IS NULL)
         ORDER BY pi.index_video DESC
         """
     )

@@ -261,7 +261,7 @@ fun VideoItemCard(
                 .padding(end = 4.dp)
         )
 
-        // Thumbnail 16:9 kèm thời lượng
+        // Thumbnail 16:9 kèm thời lượng hoặc nhãn Đã xóa/ẩn
         Box(
             modifier = Modifier
                 .width(148.dp)
@@ -269,31 +269,13 @@ fun VideoItemCard(
                 .clip(RoundedCornerShape(8.dp))
                 .background(Color.Black)
         ) {
-            if (!notFound && !video.thumbnails.isNullOrBlank()) {
+            if (!video.thumbnails.isNullOrBlank()) {
                 AsyncImage(
                     model = video.thumbnails,
                     contentDescription = video.videoTitle,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-                val formattedDuration = FormatUtils.formatDuration(video.duration)
-                if (formattedDuration.isNotBlank()) {
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.75f),
-                        shape = RoundedCornerShape(4.dp),
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(4.dp)
-                    ) {
-                        Text(
-                            text = formattedDuration,
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                        )
-                    }
-                }
             } else {
                 Column(
                     modifier = Modifier.fillMaxSize(),
@@ -313,16 +295,58 @@ fun VideoItemCard(
                     )
                 }
             }
+
+            if (notFound) {
+                Surface(
+                    color = ErrorRed.copy(alpha = 0.88f),
+                    shape = RoundedCornerShape(4.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp)
+                ) {
+                    Text(
+                        text = "Đã xóa/ẩn",
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                    )
+                }
+            } else {
+                val formattedDuration = FormatUtils.formatDuration(video.duration)
+                if (formattedDuration.isNotBlank()) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.75f),
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(4.dp)
+                    ) {
+                        Text(
+                            text = formattedDuration,
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
         }
 
         Spacer(modifier = Modifier.width(10.dp))
 
         // Thông tin Video (Title, Channel, ViewCount, PublishedAt)
+        val displayTitle = if (!video.videoTitle.isNullOrBlank()) {
+            video.videoTitle
+        } else {
+            "[Not Found] (${video.videoId})"
+        }
         Column(
             modifier = Modifier.weight(1f)
         ) {
             Text(
-                text = if (notFound) "[Not Found] (${video.videoId})" else video.videoTitle.orEmpty(),
+                text = displayTitle,
                 color = if (notFound) ErrorRed else TitleGreen,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -348,10 +372,20 @@ fun VideoItemCard(
                     overflow = TextOverflow.Ellipsis
                 )
             } else {
+                val channelPrefix = if (!video.channelTitle.isNullOrBlank()) "${video.channelTitle} • " else ""
                 Text(
-                    text = "Ngày thêm: ${FormatUtils.formatAddedAt(video.addedAt)}",
+                    text = "${channelPrefix}ID: ${video.videoId}",
                     color = TextSecondary,
-                    fontSize = 12.sp
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Đã xóa/ẩn • Thêm: ${FormatUtils.formatAddedAt(video.addedAt)}",
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -467,33 +501,70 @@ fun HiddenVideoCard(
                 .background(Color.Black),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = Icons.Default.BrokenImage,
-                contentDescription = "Hidden Video",
-                tint = ErrorRed,
-                modifier = Modifier.size(32.dp)
-            )
+            if (!video.thumbnails.isNullOrBlank()) {
+                AsyncImage(
+                    model = video.thumbnails,
+                    contentDescription = video.videoTitle,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.BrokenImage,
+                    contentDescription = "Hidden Video",
+                    tint = ErrorRed,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
+            Surface(
+                color = ErrorRed.copy(alpha = 0.88f),
+                shape = RoundedCornerShape(4.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+            ) {
+                Text(
+                    text = "Đã xóa/ẩn",
+                    color = Color.White,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                )
+            }
         }
 
         Spacer(modifier = Modifier.width(12.dp))
 
+        val hiddenDisplayTitle = if (!video.videoTitle.isNullOrBlank()) {
+            video.videoTitle
+        } else {
+            "[Video bị ẩn / xóa] (${video.videoId})"
+        }
+        val channelInfo = if (!video.channelTitle.isNullOrBlank()) " • ${video.channelTitle}" else ""
+
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = video.videoId,
-                color = TitleGreen,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold
+                text = hiddenDisplayTitle,
+                color = ErrorRed,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Ngày thêm: ${FormatUtils.formatAddedAt(video.addedAt)}",
-                color = TextSecondary,
-                fontSize = 13.sp
+                text = "ID: ${video.videoId}$channelInfo",
+                color = TitleGreen,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "Vị trí Index: #${video.indexVideo}",
+                text = "Index #${video.indexVideo} • Thêm: ${FormatUtils.formatAddedAt(video.addedAt)}",
                 color = TextSecondary,
-                fontSize = 12.sp
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 

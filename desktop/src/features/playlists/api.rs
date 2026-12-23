@@ -1,7 +1,7 @@
 use crate::core::youtube_client::{ApiListResponse, Thumbnails, YOUTUBE_API_BASE_URL};
 use crate::features::playlists::model::{Channel, Playlist, PlaylistBundle};
 use crate::features::videos::api::get_videos_batch;
-use crate::features::videos::model::PlaylistItem;
+use crate::features::videos::model::{PlaylistItem, Video};
 use reqwest::Client;
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -327,4 +327,47 @@ pub async fn fetch_playlist_bundle(
         videos,
         items,
     })
+}
+
+/// Quét lại trạng thái tồn tại của toàn bộ video hiện có trong playlist.
+/// Video còn tồn tại sẽ được cập nhật metadata mới (is_unavailable = false),
+/// video đã bị xóa/ẩn sẽ trả về is_unavailable = true để DB giữ nguyên tên cũ và đánh dấu lỗi.
+pub async fn rescan_videos_status(
+    api_key: &str,
+    video_ids: &[String],
+) -> Result<(Vec<Channel>, Vec<Video>), String> {
+    if video_ids.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    if api_key.trim().is_empty() {
+        return Err(
+            "Chưa cấu hình YOUTUBE_API_KEY. Hãy bấm nút 'API Key' trên thanh công cụ để nhập."
+                .to_string(),
+        );
+    }
+
+    let client = Client::new();
+    let mut videos = get_videos_batch(&client, api_key, video_ids).await?;
+
+    let channel_ids: Vec<String> = videos
+        .iter()
+        .filter_map(|v| v.channel_id.clone())
+        .filter(|cid| !cid.is_empty())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+
+    let channels = get_channels_batch(&client, api_key, &channel_ids).await?;
+    let known_channels: HashSet<String> =
+        channels.iter().map(|c| c.channel_id.clone()).collect();
+
+    for v in &mut videos {
+        if let Some(ref cid) = v.channel_id
+            && !known_channels.contains(cid)
+        {
+            v.channel_id = None;
+        }
+    }
+
+    Ok((channels, videos))
 }

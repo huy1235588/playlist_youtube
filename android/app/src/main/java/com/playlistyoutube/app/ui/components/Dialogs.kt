@@ -207,7 +207,15 @@ fun UpdatePlaylistDialog(
                     fontSize = 18.sp
                 )
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = "Ứng dụng sẽ tải video mới và quét lại các video cũ để phát hiện video bị xóa/ẩn (vẫn giữ nguyên tên cũ).",
+                    color = Color.LightGray,
+                    fontSize = 13.sp
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
 
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(16.dp)

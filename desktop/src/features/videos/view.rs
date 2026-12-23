@@ -197,8 +197,8 @@ impl App {
         let (meta_line_1, meta_line_2) = if is_deleted {
             (
                 format!(
-                    "#{} (Index: {})  •  ID: {}",
-                    display_order, v.index_video, v.video_id
+                    "#{} (Index: {})  •  {}  •  ID: {}",
+                    display_order, v.index_video, channel_str, v.video_id
                 ),
                 format!("Thêm vào PL: {}", format_short_date(Some(&v.added_at))),
             )
@@ -332,9 +332,10 @@ impl App {
 
             let meta_text = if is_deleted {
                 format!(
-                    "#{} (Index gốc: {})  •  Video ID: {}  •  Ngày thêm: {}",
+                    "#{} (Index gốc: {})  •  Kênh: {}  •  Video ID: {}  •  Ngày thêm: {}",
                     display_order,
                     v.index_video,
+                    channel_str,
                     v.video_id,
                     format_short_date(Some(&v.added_at))
                 )

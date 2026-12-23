@@ -57,6 +57,7 @@ impl Database {
                 ViewCount INTEGER NULL,
                 Duration TEXT NULL,
                 ChannelId TEXT NULL,
+                IsUnavailable INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY (ChannelId) REFERENCES Channels(ChannelId)
             );
 
@@ -76,6 +77,31 @@ impl Database {
             ",
         )
         .map_err(|e| format!("Lỗi khởi tạo bảng SQLite: {e}"))?;
+
+        // Migration an toàn cho DB cũ chưa có cột IsUnavailable
+        let has_is_unavailable: bool = conn
+            .prepare("PRAGMA table_info(Videos)")
+            .and_then(|mut stmt| {
+                let names = stmt.query_map([], |row| row.get::<_, String>(1))?;
+                let mut found = false;
+                for name in names {
+                    if name?.eq_ignore_ascii_case("IsUnavailable") {
+                        found = true;
+                        break;
+                    }
+                }
+                Ok(found)
+            })
+            .map_err(|e| format!("Lỗi kiểm tra schema bảng Videos: {e}"))?;
+
+        if !has_is_unavailable {
+            conn.execute_batch(
+                "ALTER TABLE Videos ADD COLUMN IsUnavailable INTEGER NOT NULL DEFAULT 0;
+                 UPDATE Videos SET IsUnavailable = 1 WHERE Title IS NULL OR Duration IS NULL;",
+            )
+            .map_err(|e| format!("Lỗi migration cột IsUnavailable: {e}"))?;
+        }
+
         Ok(())
     }
 
@@ -99,9 +125,18 @@ impl Database {
     }
 
     pub(crate) fn upsert_video_tx(tx: &rusqlite::Transaction<'_>, v: &Video) -> Result<(), String> {
+        let is_unavailable_int: i32 = if v.is_unavailable { 1 } else { 0 };
         tx.execute(
-            "INSERT OR REPLACE INTO Videos (VideoId, Title, PublishedAt, Thumbnails, ViewCount, Duration, ChannelId)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO Videos (VideoId, Title, PublishedAt, Thumbnails, ViewCount, Duration, ChannelId, IsUnavailable)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(VideoId) DO UPDATE SET
+                 Title = COALESCE(excluded.Title, Videos.Title),
+                 PublishedAt = COALESCE(excluded.PublishedAt, Videos.PublishedAt),
+                 Thumbnails = COALESCE(excluded.Thumbnails, Videos.Thumbnails),
+                 ViewCount = COALESCE(excluded.ViewCount, Videos.ViewCount),
+                 Duration = COALESCE(excluded.Duration, Videos.Duration),
+                 ChannelId = COALESCE(excluded.ChannelId, Videos.ChannelId),
+                 IsUnavailable = excluded.IsUnavailable",
             params![
                 v.video_id,
                 v.title,
@@ -109,7 +144,8 @@ impl Database {
                 v.thumbnails,
                 v.view_count,
                 v.duration,
-                v.channel_id
+                v.channel_id,
+                is_unavailable_int
             ],
         )
         .map_err(|e| format!("Lỗi lưu Video: {e}"))?;
@@ -156,6 +192,7 @@ mod tests {
                 view_count: Some(15_400),
                 duration: Some("PT12M5S".into()),
                 channel_id: Some("UC1".into()),
+                is_unavailable: false,
             },
             Video {
                 video_id: "VID_HIDDEN".into(),
@@ -165,6 +202,7 @@ mod tests {
                 view_count: None,
                 duration: None,
                 channel_id: None,
+                is_unavailable: true,
             },
         ];
         let items = vec![
@@ -201,12 +239,40 @@ mod tests {
         assert_eq!(hidden.len(), 1);
         assert_eq!(hidden[0].video_id, "VID_HIDDEN");
 
+        // Giả lập quét lại: VID_ACTIVE bị xóa trên YouTube -> phải giữ nguyên tên cũ và đánh dấu is_unavailable = true
+        db.update_videos_availability(
+            &[],
+            &[Video {
+                video_id: "VID_ACTIVE".into(),
+                title: None,
+                published_at: None,
+                thumbnails: None,
+                view_count: None,
+                duration: None,
+                channel_id: None,
+                is_unavailable: true,
+            }],
+        )
+        .expect("rescan availability");
+
+        let hidden_after = db.get_hidden_videos("PL123").unwrap();
+        assert_eq!(hidden_after.len(), 2);
+        let active_now_hidden = hidden_after
+            .iter()
+            .find(|v| v.video_id == "VID_ACTIVE")
+            .expect("VID_ACTIVE should be in hidden list");
+        assert!(active_now_hidden.is_unavailable);
+        assert_eq!(
+            active_now_hidden.video_title.as_deref(),
+            Some("Learn Iced & Rust")
+        );
+
         let (searched, search_total) = db.search_videos("PL123", "Iced", 1, 50).unwrap();
         assert_eq!(search_total, 1);
         assert_eq!(searched[0].video_id, "VID_ACTIVE");
 
         db.delete_video("VID_HIDDEN").unwrap();
-        assert_eq!(db.get_hidden_videos("PL123").unwrap().len(), 0);
+        assert_eq!(db.get_hidden_videos("PL123").unwrap().len(), 1);
 
         let _ = std::fs::remove_file(&temp_path);
     }

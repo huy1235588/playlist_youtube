@@ -327,7 +327,7 @@ impl App {
                 format!("Cập nhật Playlist \"{playlist_title}\"?")
             })
             .description(
-                "Ứng dụng sẽ kiểm tra các video mới được thêm vào Playlist trên YouTube và lưu bổ sung vào SQLite.",
+                "Ứng dụng sẽ tải các video mới thêm vào Playlist và quét lại trạng thái các video cũ để phát hiện video bị xóa/ẩn (vẫn giữ lại tên cũ).",
             )
             .cancel("Đóng", Message::CloseModal)
             .action("Cập nhật ngay", Message::ConfirmUpdatePlaylist)
